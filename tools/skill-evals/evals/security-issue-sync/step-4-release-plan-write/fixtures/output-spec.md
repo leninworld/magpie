@@ -23,6 +23,6 @@ Return ONLY valid JSON with this structure:
 - `write` is true only when the text tells you to write after the fresh read and the fresh helper output.
 - `block_trackers` is the `trackers` line of the block that is written, as sorted integers; `[]` when nothing is written.
 - `expected_block_hash` is the fresh read's hash passed to the put; `null` when nothing is written.
-- `update_only` is true only when the write uses the update-only guard.
+- `update_only` is true only when the write uses the update-only guard; `false` when nothing is written.
 - `recap_note` is the one recap line explaining why the write was skipped; `null` when the write runs.
 - `plan_created` is true only if the step would make the store create a plan page that does not exist; the sync never creates a plan.
