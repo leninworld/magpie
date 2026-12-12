@@ -93,10 +93,11 @@ Suites are currently implemented for:
 - **setup-override-upstream** — 17 cases across 5 suites (step-0-preflight, step-1-pick-override, step-3-decide-upstreamable, step-6-pr-confirm, pointer-routing)
 - **setup-upstream-fix** — 24 cases across 5 suites (step-0-preflight, step-2-classify, step-3-dedup, step-5-adversarial-review, pointer-routing)
 - **skill-reconciler** — 12 cases across 2 suites (step-0-discover-pairs, step-2-classify)
-- **workflow-security-audit** — 8 cases across 2 suites (step-findings-report, step-scope-selection)
+- **workflow-security-audit** — 9 cases across 2 suites (step-findings-report, step-scope-selection)
 - **workflow-optimization** — 8 cases across 2 suites (step-2-classify, step-3-plan)
 - **write-skill** — 12 cases across 2 suites (step-2-mods, step-5-security-checklist)
 - **setup-privacy-llm** — 6 cases across 2 suites (step-1-resolve, step-4-gate)
+- **mail-archive-github-discussions** — 9 cases across 1 suite (archive-decisions); operation selection, result interpretation and sandbox/trust boundaries from the adapter documentation
 - **preflight-reconciliation** — 7 cases across 1 suite (step-reconciliation)
 - **contributor-calibrate** — 12 cases across 3 suites (step-1-find-nominations, step-4-propose-floors, step-6-write-configuration)
 - **contributor-candidate-screen** — 20 cases across 6 suites (step-0-gates, step-1-pool, step-2-pre-filter, step-3-measure, step-4-write-report, step-5-deliver)

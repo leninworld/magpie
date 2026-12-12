@@ -386,9 +386,11 @@ publication, with a human gate and an audit-log entry at every step.
   (`vetted-op-read batch-check`, then `vetted-op-tracker-batch`, or
   `vetted-op-tracker-batch-unprompted` under `none`), one
   confirmation per batch; an import runs two batches (the creates, then
-  board moves and rollup entries on the new numbers). Gmail drafts, CVE-tool
-  pushes, advisory comments and public comments stay one confirmation each,
-  and the batch entry point refuses them by name.
+  board moves and rollup entries on the new numbers). A bulk sync runs a
+  second manifest after the regeneration: the body rewrites, CVE-tool record
+  pushes (never to `PUBLIC`) and confirmed advisory replies, on the prompted
+  entry point only. Gmail drafts and public comments stay one confirmation
+  each, and the batch entry point refuses them by name.
   A batch that stops mid-way keeps its manifest as
   `<name>.stopped-at-<N>.json` and resumes with `--start-at` under the same
   `--expect` digest, so no entry runs twice (#2676). With the default `each`
@@ -569,9 +571,13 @@ publication, with a human gate and an audit-log entry at every step.
   is the upstream; never the text), the exact names in
   `publication.FRAMEWORK_IDENTIFIERS` (security-family skills, tools,
   vetted operations and files such as `generate-cve-json` or
-  `github-advisory.md`) are cut out before the scan (#2134, #2143); a CVE
-  id and security-fix framing are still matched on the text as written,
-  and on every other repository the names block as before.
+  `github-advisory.md`) are cut out before the scan (#2134, #2143), and,
+  when the command's target is also trusted (a simple `gh` command that
+  no environment variable or earlier segment can steer elsewhere), the
+  bare word `CVE` / `CVEs` (`publication.FRAMEWORK_ALLOWED_TERMS`) is
+  not reported (#2828); a CVE id and security-fix framing are still
+  matched on the text as written, every other term still blocks, and on
+  every other repository the names and the bare word block as before.
   In a framework checkout reached through the session-root fallback, a
   `git commit` / `tag` / `merge` or `gh pr` / `gh issue` block caused only
   by those names says so and suggests a neutral rewording, naming no other
@@ -1043,12 +1049,13 @@ publication, with a human gate and an audit-log entry at every step.
   `Generated-by: <agent name and version>` (`--agent`); one is required.
   `--backfill DIR` proposes one change, and one pull request, adding every
   published record in `DIR` that the site does not hold yet (`cve-json-file`).
-- **The CVE record is published only after the advisory ships (#1795).**
-  Sync's `REVIEW → PUBLIC` move through `vulnogram-api-record-publish`
-  runs only in the *advisory archived* combined apply, and the CLI refuses
-  (exit `4`) a record with no `references[]` entry tagged
-  `vendor-advisory`, so the CVE JSON is re-pushed with the archived URL
-  first ([CVE tooling](cve-tooling.md)).
+- **Sync never moves a CVE record to `PUBLIC` (#1795).**
+  The *advisory archived* combined apply re-pushes the regenerated record
+  at `READY`, with the archived URL as a `vendor-advisory` reference, and
+  stops: the CVE tool administrators' `READY → PUBLIC` move is the
+  `cve.org` submission. Both write paths refuse a move into `PUBLIC`
+  unless `cve.org` already has the record `PUBLISHED`
+  ([CVE tooling](cve-tooling.md)).
   The converse holds too: a re-push never walks a record already `PUBLIC`
   back to `REVIEW` / `READY`. A reviewer may publish by hand before the
   tracker carries the public advisory URL, so sync's push step reads the

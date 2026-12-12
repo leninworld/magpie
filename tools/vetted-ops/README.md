@@ -56,6 +56,7 @@ The package itself is stdlib-only.
 - **CLIs:** the `gh` CLI on `PATH`, authenticated for the repositories the policy names.
 HTTP operations do not use `gh` or `curl`; they use the `urllib.request` standard library module.
 With a non-GitHub security tracker (`[tracker] platform`), tracker operations run `uv` and that backend's CLI instead of `gh` — see [Tracker backends](#tracker-backends).
+The public `discussions-*` reads run `uv` and the [Discussions adapter](../mail-archive-github-discussions/README.md#sandboxed-reads) shipped beside this dispatcher.
 - **Credentials:** whatever `gh` already uses (`~/.config/gh/`).
 This tool reads no credential of its own and stores none.
 - **Network:** `github.com` / `api.github.com` for `gh` operations.
@@ -218,9 +219,12 @@ upstream = "acme/product"
 
 [values]
 labels        = ["needs triage", "security issue", "cve allocated", "pr merged",
-                 "defense-in-depth"]
+                 "invalid", "defense-in-depth", "wontfix", "info-only"]
 # Issues *and* PRs. List every label a skill may set, by name: a publishing
 # skill labels the pull request it opened with pr-add-label, one per call.
+# `security-issue-invalidate` adds `invalid`, `defense-in-depth`, `wontfix`
+# and `info-only` by default, and removes the tracker's scope labels, so an
+# adopter also lists its scope labels and any `invalidate.reason_labels` here.
 # `pr-management-triage` adds three of these by name: mark-ready and
 # promote-bot-draft add "ready for maintainer review", flag-suspicious
 # "suspicious changes detected", and close the multiple-violations one.
@@ -436,7 +440,10 @@ board_status_field_id = "PVTSSF_…"    # its Status field id
 # Do not duplicate TOML keys or grant every operation to every caller.
 "security-issue-invalidate" = ["rollup-append", "rollup-amend-latest",
                                # The closing comment on a GHSA-relay-only report.
-                               "advisory-comment"]
+                               "advisory-comment",
+                               # Steps 6b-6e: closing comment, labels, close and board archive.
+                               "issue-comment", "issue-add-label", "issue-remove-label",
+                               "issue-close", "board-archive-item"]
 "security-issue-triage" = ["issue-view", "issue-comments",
                            # Step 1: the `needs triage` queue, and the CVE selector.
                            "issue-list-label", "issue-search",
@@ -522,6 +529,14 @@ board_status_field_id = "PVTSSF_…"    # its Status field id
 "issue-stale-sweep"     = ["repo-issue-list", "repo-issue-view", "repo-issue-comment",
                            "repo-issue-close", "repo-issue-reopen"]
 "issue-backlog-stats"   = ["repo-issue-list"]
+# Public Discussions archive reads.
+"mail-archive" = [
+    "discussions-search-thread-url",
+    "discussions-fetch-thread",
+    "discussions-list-recent-threads",
+    "discussions-resolve-advisory-announcement-url",
+    "discussions-publication-signal-url",
+]
 "license-compliance-audit" = ["repo-view", "repo-tree", "repo-file"]
 "flaky-test-triage"     = ["run-list", "run-view", "pr-view"]
 "release-verify-rc"     = ["release-list", "release-view", "tags", "repo-file"]
@@ -910,12 +925,16 @@ overrides. Three operations run it instead, outside the sandbox through
   its `cveMetadata.cveId` is the target id (the client posts to `--cve-id`
   whatever the document says), and refuses a top-level `go` key, which Vulnogram
   reads as a request envelope rather than record content.
-- Publishing (`vulnogram-api-record-publish`) has no operation. It is the
-  release manager's terminal step and stays a hand-run command. For the same
+- Publishing (`vulnogram-api-record-publish`) has no operation. The move to
+  `PUBLIC` is the CVE tool administrators' (it is the `cve.org` submission),
+  and the client refuses it unless `cve.org` already has the record, so it
+  stays a hand-run catch-up command. For the same
   reason `cve-record-update` always passes `--no-promote-to-public`: a push
   that would move `CNA_private.state` to `PUBLIC` from any other state
   (including a first push) is refused, while re-pushing a record that is
   already `PUBLIC` is unaffected.
+- `cve-record-update` may also be an entry of a [batch](#batches-of-private-tracker-writes),
+  which refuses any record carrying `PUBLIC` before anything runs.
 
 Grant them to the callers that push records or allocate:
 `cve-record-fetch` and `cve-record-update` to `security-issue-sync` and
@@ -1232,7 +1251,8 @@ uv run --project ~/.claude/magpie/vetted-ops vetted-op-tracker-batch --caller se
 ```
 
 1. `batch-check` runs nothing and never prompts.
-   It checks every entry against the approved policy and prints one line per entry (bodies and file titles by size, never by content), then a JSON line with the `digest`.
+   It checks every entry against the approved policy and prints one line per entry (bodies by size and the first 12 hex digits of their SHA-256, file titles by size; no content but the first line of a comment the reporter sees, below),
+   then a JSON line with the `digest`.
    Show the user that summary as the proposal.
 2. `vetted-op-tracker-batch` checks the manifest again, refuses unless its digest equals `--expect`, and runs the entries in order.
    The digest binds the destination as well as the content: the approved policy's hash, its tracker, tracker backend, board and resolved workspace,
@@ -1259,12 +1279,28 @@ uv run --project ~/.claude/magpie/vetted-ops vetted-op-tracker-batch --caller se
 The whole batch is refused, with nothing run, when any of these fails:
 batching is on in the approved policy and the policy declares a tracker;
 the manifest matches the schema (exactly `version` and `ops`, each entry exactly `op` and `params`, 1–200 entries);
-every operation is a private-tracker write (`issue-create`, `issue-create-labeled`, the `issue-*` label, milestone, assignee, comment, body, title, close and reopen writes, `comment-update`, `milestone-create`, `milestone-close`, the four procedure writes, and `board-add-item`, `board-set-status`, `board-set-area`, `board-set-product`, `board-clear-field`, `board-archive-item`);
+every operation is a private-tracker write (`issue-create`, `issue-create-labeled`, the `issue-*` label, milestone, assignee, comment, body, title, close and reopen writes, `comment-update`, `milestone-create`, `milestone-close`, the four procedure writes, and `board-add-item`, `board-set-status`, `board-set-area`, `board-set-product`, `board-clear-field`, `board-archive-item`),
+or one of the two outbound writes below;
 the caller is granted every one of them;
-every entry passes the same parameter checks and builder as a single call, and the built command addresses the tracker or the policy's board;
+every entry passes the same parameter checks and builder as a single call (the same workspace rule for every body and record file), and the built command addresses the tracker or the policy's board;
 and, on GitHub, the tracker reports itself private and the board, when a board write is present, not public.
-Public and outbound writes (`pr-*`, `repo-issue-*`, `advisory-comment`, `cve-allocate`, `cve-record-update`, `tracker-publish`, every `vetted-op-git` operation) are refused by name, even when granted: they keep their own confirmation.
+Other public and outbound writes (`pr-*`, `repo-issue-*`, `cve-allocate`, `tracker-publish`, every `vetted-op-git` operation) are refused by name, even when granted: they keep their own confirmation.
 No grant is needed for the batch itself; the caller needs the grants for the operations in it.
+
+Two outbound writes may ride in a batch, because a bulk sync repeats them per tracker right after the tracker writes:
+
+| Operation | Checked on the built command | Its summary line adds |
+|---|---|---|
+| `advisory-comment` | exactly the `POST repos/<upstream>/security-advisories/<GHSA>/comments` call, on the policy's upstream repository | `-> comment the reporter sees, on <upstream> advisory <GHSA>: "<first line>"` (72 characters at most) |
+| `cve-record-update` | exactly the vetted client command with `--no-promote-to-public` and no override flag | `-> CVE tool record <CVE-ID> (<pmc>), state <CNA_private.state>, never to PUBLIC` |
+
+- A batch never pushes a record to `PUBLIC`: an entry whose record carries `CNA_private.state` `PUBLIC` (any case) is refused before anything runs.
+  The move to `PUBLIC` is the CVE tool administrators' (it is the `cve.org` submission); the client's own `--no-promote-to-public` and `cve.org` checks still apply at run time.
+  A record already `PUBLIC` is re-pushed at `READY`, which the push keeps `PUBLIC`.
+- A manifest with either one runs only on `vetted-op-tracker-batch`: `vetted-op-tracker-batch-unprompted` refuses it, so a `none` policy never reaches a reporter or the CVE tool without a prompt.
+  Its summary header counts the writes outside the tracker, and `batch-check`'s JSON line adds `"outside_tracker": <n>, "prompted_only": true`.
+- After a stop on one of them, read its destination before resuming: `advisory-comments <GHSA>` or `cve-record-fetch <pmc> <CVE-ID>`.
+- `generate-cve-json --issue-json … --attach --output-body <body-file> --output <record-file>` writes the tracker body and the record in one run, so a body rewrite and its record push need one generator run even though each write consumes its file.
 
 A batch cannot refer to a number an earlier entry creates.
 A skill that creates trackers and then labels, boards or annotates them runs two batches: the creates, then the rest with the numbers the first one printed.
@@ -1398,7 +1434,7 @@ command, and every step is still confirmed by the user:
 | `git-stage` | `worktree paths_file` | Stages exactly the relative paths listed, one per line, in `paths_file` (a workspace file), with `--literal-pathspecs`: no glob or `:(magic)` widens the set, and nothing outside the worktree or under `.git` is accepted. At most 500 paths per call. |
 | `git-commit` | `worktree message_file` | Commits what is staged on the current branch (never a protected one, never `--amend`), message from `message_file` (a workspace file), with `--no-verify`. Signing follows the user's global git configuration. Refused unless `vetted-op-checks` passed every staged path, with the content it is staged with, in the sandbox: no hook runs out here, and nothing goes in unchecked. |
 | `git-fetch` | `checkout branch` | Fetches upstream `branch` into `refs/remotes/<upstream_remote>/<branch>` from the URL built from the policy, never from a remote the repository configures; no tags, no submodules. |
-| `git-pr-create` | `checkout branch title body_file` | Opens a pull request from `<fork owner>:<branch>` against `pr_base` of the upstream repository (`gh api … /pulls`). The `title` is a command-line parameter, so the confirmation the user approves shows the exact title that will be published; the body comes from a workspace file. Refuses a protected head branch, and any title or body holding a term the publication guard never lets out before disclosure (the list is generated from `magpie_vcs.publication.DEFAULT_TERMS`), except those the policy's `[git] published_terms` names: only a published record's identifier (`CVE id`, `CVE`), in a site repository's policy, and only when the forge's compare of the pushed branch against `pr_base` (`gh api …/compare/<pr_base>...<fork owner>:<branch>`, its head the local branch's commit) lists every changed file under `[git] published_paths`; otherwise the normal scan applies. When the policy's upstream is the framework repository itself (`apache/magpie`), the framework's own skill, tool and file names (`FRAMEWORK_IDENTIFIERS`, such as `generate-cve-json`) are cut out before the scan; a CVE id and security-fix framing are still refused. |
+| `git-pr-create` | `checkout branch title body_file` | Opens a pull request from `<fork owner>:<branch>` against `pr_base` of the upstream repository (`gh api … /pulls`). The `title` is a command-line parameter, so the confirmation the user approves shows the exact title that will be published; the body comes from a workspace file. Refuses a protected head branch, and any title or body holding a term the publication guard never lets out before disclosure (the list is generated from `magpie_vcs.publication.DEFAULT_TERMS`), except those the policy's `[git] published_terms` names: only a published record's identifier (`CVE id`, `CVE`), in a site repository's policy, and only when the forge's compare of the pushed branch against `pr_base` (`gh api …/compare/<pr_base>...<fork owner>:<branch>`, its head the local branch's commit) lists every changed file under `[git] published_paths`; otherwise the normal scan applies. When the policy's upstream is the framework repository itself (`apache/magpie`), the framework's own skill, tool and file names (`FRAMEWORK_IDENTIFIERS`, such as `generate-cve-json`) are cut out before the scan and the bare word `CVE` / `CVEs` (`FRAMEWORK_ALLOWED_TERMS`) is let through; a CVE id, security-fix framing and every other term are still refused. |
 
 Every operation that writes a tree applies `git-switch`'s harness-file check through the same code,
 since what it writes lands outside the sandbox.
@@ -1778,6 +1814,9 @@ Keep the dispatcher outside writable roots and verify authentication through a p
 The [Codex adapter](../../docs/adapters/harnesses/codex.md#vetted-operations) specifies install, verification, and remaining differences from Claude’s tamper protection.
 
 ## Tests
+
+The `discussions-*` tests check policy-bound channels, caller grants, argument rejection, the installed tool path, child environment and successful-only `--save` behavior.
+The adapter's own tests cover public visibility, contract results and complete nested pagination.
 
 ```bash
 uv run --project . python -m pytest
