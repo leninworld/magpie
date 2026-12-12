@@ -761,7 +761,8 @@ because it needs absolute socket paths:
 {
   "env": {
     "CONTAINER_HOST": "unix:///<project>/.apache-magpie-local/run/podman.sock",
-    "DOCKER_HOST":    "unix:///<project>/.apache-magpie-local/run/docker.sock"
+    "DOCKER_HOST":    "unix:///<project>/.apache-magpie-local/run/docker.sock",
+    "BUILDX_CONFIG":  "<project>/.apache-magpie-local/run/buildx"
   }
 }
 
@@ -785,7 +786,7 @@ of a project-relative `unix://./…` value, on the strength of the URL
 authority as a host component and dial a path that does not exist.
 Neither `CONTAINER_HOST` / `DOCKER_HOST` nor
 `sandbox.network.allowUnixSockets` has a usable relative form, so all
-four values are **absolute** per-project paths in the gitignored
+socket values are **absolute** per-project paths in the gitignored
 `.claude/settings.local.json`, never in the committed baseline, added
 by the operator (see *Known gaps*):
 
@@ -802,6 +803,11 @@ by the operator (see *Known gaps*):
   }
 }
 ```
+
+`container-gateway settings` also proposes the absolute path
+`<run-dir>/buildx` as `BUILDX_CONFIG` for project-local client state.
+As with the socket variables, `--apply` reports conflicting values
+and preserves the operator's choice.
 
 ### Binaries inside the sandbox
 
@@ -920,14 +926,18 @@ PYTHONPATH=tools/skill-evals/src magpie-python -m skill_evals.runner \
   <!-- gap-closes-when: none (narrative) -->
 - An SSH agent can be forwarded into a build: `buildx build --ssh`
   sends the client's `SSH_AUTH_SOCK` over the `dial-stdio` session, a
-  BuildKit gRPC stream the gateway does not inspect. The client-side
-  deny is not built yet, which is one reason the builder is off by
-  default and operator-only.
+  BuildKit gRPC stream the gateway does not inspect. `agent-guard`
+  mitigates this for visible Docker CLI commands whose selected host
+  matches a gateway socket. It cannot see scripts, `buildctl`,
+  `podman build` or `nerdctl`, or resolve saved contexts or builders.
+  The builder remains off by default and operator-only.
   <!-- gap-closes-when: none (narrative) -->
 - A BuildKit build step is held to the egress proxy only through the
   `--build-arg` values the client passes, and can use what the client
-  forwards into the build session (`--ssh`); the client-side rules for
-  `--ssh` / `--allow` and an internal builder network are not built yet.
+  forwards into the build session (`--ssh`). agent-guard's client
+  checks (`--ssh`, `--allow`, an active SSH socket, config-driven
+  builds) cannot enforce policy inside that stream. The builder has
+  no internal network yet.
   <!-- gap-closes-when: none (narrative) -->
 - `podman compose` shells out to an external compose provider whose
   own socket handling (e.g. `docker-compose` reading `DOCKER_HOST`) is

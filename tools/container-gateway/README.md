@@ -86,6 +86,7 @@ The docker CLI talks to a docker backend when one exists, otherwise to podman's 
 Persist these per-machine in `.claude/settings.local.json`'s `env` block, and allow the two sockets in `sandbox.network.allowUnixSockets`, never the real daemon socket.
 
 `container-gateway settings` prints that block for a project, computed from the same run directory `serve` binds, so the paths always match.
+It also proposes `BUILDX_CONFIG` under `<run-dir>/buildx` so each project keeps separate buildx state.
 It takes no `--run-dir`: the block ends up in `allowUnixSockets`, so the run directory is always the gateway's default, resolved as `serve` resolves it and checked as `serve` and `status` check it (a symlinked, foreign-owned or group/world-writable component, or a project with no default, exits `2`).
 
 ```bash
@@ -94,7 +95,7 @@ uv run --project tools/container-gateway container-gateway settings --project . 
 ```
 
 Without `--apply` it only prints `{"proposal": {...}}`.
-`--apply` merges the block into the named file: it adds the two `env` keys and two socket entries and keeps everything else; it takes an exclusive `flock`, re-parses the file under it, and refuses to replace it when what is at the path moved before the write (a different inode, as an editor saving by rename leaves, or a changed mtime or size); it writes and fsyncs a sibling temp file and `os.replace`s it, keeping the file's mode; and it refuses a symlinked target, a symlinked directory above it (it creates only that last directory, and works relative to a descriptor of it), or a file that is not a JSON object.
+`--apply` merges the block into the named file: it adds the three `env` keys and two socket entries and keeps everything else; it takes an exclusive `flock`, re-parses the file under it, and refuses to replace it when what is at the path moved before the write (a different inode, as an editor saving by rename leaves, or a changed mtime or size); it writes and fsyncs a sibling temp file and `os.replace`s it, keeping the file's mode; and it refuses a symlinked target, a symlinked directory above it (it creates only that last directory, and works relative to a descriptor of it), or a file that is not a JSON object.
 A file that already carries the block is not rewritten (`status: unchanged`).
 An `env` key that already holds a different value is never overwritten: it is reported under `conflicts` and the command exits `3`; an unmergeable file exits `2` with nothing written.
 It never writes the Linux `allowAllUnixSockets` widening, which is the operator's decision.
@@ -202,7 +203,8 @@ Start the gateway with `--buildkit` from your own terminal before the session in
 **Known limit: an SSH agent can be forwarded into a build.**
 `docker buildx build --ssh default` hands the client's `SSH_AUTH_SOCK` to the builder over the `dial-stdio` session, and a `RUN --mount=type=ssh` step can then use every key the agent holds.
 The gateway cannot see or refuse this: the session is a BuildKit gRPC stream it does not inspect.
-The deny belongs on the client side (an agent-guard rule for `buildx --ssh` and `--allow`, and a build environment without `SSH_AUTH_SOCK`), which is not part of this gateway yet.
+The [agent-guard](../agent-guard/README.md#guards) rule mitigates this on the client when it recognises a gateway socket. It checks visible Docker build commands for `--ssh`, `--allow` and an active SSH agent, and restricts Bake and Compose builds.
+It cannot see commands inside scripts such as `bash ./b.sh`, inspect saved builders or contexts, or check `buildctl`, `podman build` or `nerdctl`. Keep `SSH_AUTH_SOCK` out of the build environment.
 This is one reason the builder is off by default and only the operator can turn it on.
 
 The gateway, not the client, decides how the builder runs, from values fixed in [`builder.py`](src/container_gateway/builder.py):
