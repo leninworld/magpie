@@ -173,6 +173,15 @@ A build also gets the egress proxy merged into its `buildargs`, so `RUN` obeys t
 A volume create gets the project label and is refused when it names a driver other than `local` or carries any driver options (compat `DriverOpts`, libpod `options`), for the same reason as the mount rule above: a labelled volume can then be mounted by name.
 A network create is refused unless it makes a plain bridge: any driver but `bridge` (`macvlan` and `ipvlan` attach to a host interface), a libpod `network_interface`, a driver option other than the MTU, `isolate`, `metric` and inter-container settings, an IPAM driver other than the built-in one, and a swarm or config-only network.
 An image pull, import or load query is allow-listed to the parameters the CLIs send; a compat import from a URL (`fromSrc=<url>`), which the daemon fetches outside the egress proxy, is refused.
+
+**Every gateway tracks image loads**, including `docker load`, `podman load` and BuildKit `--load`, even when the gateway starts without `--buildkit`.
+The gateway snapshots existing image IDs before forwarding the load and verifies both tags and IDs against image config digests in the uploaded archive.
+Before completing a successful response, it records new IDs without a foreign project label in a per-project ledger under the operator's `~/.claude/magpie-gateway/loaded-images/`.
+If verification fails, the project gains no permission. If a ledger write fails, the gateway logs a warning and returns the backend response intact.
+
+The project can retag and remove its recorded images. A foreign project label always takes precedence.
+With no extra client filters, image prune merges dangling ledger images it removes with the backend's label-filtered results.
+Docker deletes authorised by the ledger force `noprune=1` to preserve parent images.
 An exec body is allow-listed to the exec fields, with `Privileged: true` refused; an update body to resource limits and the restart policy.
 
 A denial comes back as `403` with a one-line reason both CLIs print verbatim.
@@ -266,7 +275,7 @@ docker buildx build --load -t myimage:dev .
 ```
 
 `buildx create` only writes to `BUILDX_CONFIG`; it never asks the daemon to create anything.
-`--load` returns the image through `POST /images/load`, the same path as `docker load`: images are shared across projects, and removing or tagging one stays label-checked.
+`--load` returns the image through `POST /images/load` and uses the same per-project ledger as a plain `docker load`.
 `docker buildx rm` and `docker buildx stop` are refused, since the builder is the gateway's.
 
 With `--egress require` the builder is refused: build steps run on the builder's network, and the gateway cannot put the egress proxy into a gRPC build session the way it injects `buildargs` into a classic build.
@@ -325,7 +334,7 @@ Known and accepted, in the order you are likely to meet them:
 - **A bind source is checked on the host at decision time and re-resolved by the daemon at mount time.**
   A symlink swapped between those two moments is not caught — the check and the mount are two separate resolutions of the same path, and the gateway holds no lock on the filesystem in between.
 - **Images are shared across projects by design.**
-  Pull, list, inspect, history, save and build are allowed on any image on the host; only remove and tag are label-checked. A project can therefore see, and run, an image another project pulled.
+  Pull, list, inspect, history, save and build are allowed on any image on the host. Remove and tag require a project label or verified ledger entry. A project can therefore see, and run, an image another project pulled.
 - **`/info`, `/version` and `/_ping` return host-level daemon facts** — the daemon's version, its storage driver, the number of containers on the whole host — not a per-project view.
 - **Container egress is a friction layer, not a wall.**
   The gateway injects proxy variables; a tool that ignores them, or a raw socket, or DNS, goes straight out. RFC-AI-0004 says the same of the permission layer.
@@ -334,5 +343,4 @@ Known and accepted, in the order you are likely to meet them:
 - **A BuildKit build is held to the egress proxy only as far as the client passes it.**
   The builder's own pulls use the proxy, but build steps run on the builder's network with whatever `--build-arg` the client sends, so `--egress require` refuses the builder.
   A build step can also use what the client forwards into the build session, such as `--ssh default` with the agent's SSH socket; the client-side rules for `--ssh` and `--allow` are not part of the gateway.
-- **An image `--load`ed from the builder carries no project label**, like any pulled image, so the project cannot remove or retag it through the gateway.
 - **A bare relative build-output value with no leading `.`, `~` or `/` (`-o outdir`) is indistinguishable from an image reference and passes**, since it is resolved against the daemon's own working directory, not a path the agent chose.
